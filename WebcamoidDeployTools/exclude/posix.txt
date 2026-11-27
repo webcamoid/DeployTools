@@ -28,7 +28,7 @@
 #(.*/)*libdb-5.3.so
 #(.*/)*libdbus-1.so.[0-9]+
 #(.*/)*libexpat.so.[0-9]+
-#(.*/)*libfontconfig.so.[0-9]+
+(.*/)*libfontconfig.so.[0-9]+
 #(.*/)*libfreetype.so.[0-9]+
 #(.*/)*libgcrypt.so.[0-9]+
 #(.*/)*libgmp.so.[0-9]+

@@ -8,3 +8,8 @@ C:/hostedtoolcache/.*
 
 /c/Windows/System32/.*
 /c/Program Files/.*
+
+# Mesa's opengl32.dll must never be deployed under its own name or it would
+# replace the GPU driver's OpenGL. DTQt deploys it as opengl32sw.dll instead.
+
+.*/opengl32\.dll

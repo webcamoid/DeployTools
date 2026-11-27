@@ -1007,6 +1007,100 @@ def solvedepsPlugins(globs,
             plugins.append(plugin)
             globs['dependencies'].add(sysPluginPath)
 
+def findMesaSoftwareRasterizer(mesaBinDir, qmakeExecutable, sysLibDir):
+    # Mesa's WGL frontend (opengl32.dll) always comes with libgallium_wgl.dll
+    # in the same directory. Requiring both files guarantees that we never pick
+    # the system's opengl32.dll from C:/Windows/System32.
+    searchDirs = []
+
+    if mesaBinDir != '':
+        searchDirs.append(mesaBinDir)
+
+    searchDirs += sysLibDir
+    qtBinDir = qmakeQuery('QT_INSTALL_BINS', qmakeExecutable)
+
+    if qtBinDir != '':
+        searchDirs.append(qtBinDir)
+
+    pathSep = ';' if DTUtils.hostPlatform() == 'windows' else ':'
+
+    if 'PATH' in os.environ:
+        searchDirs += os.environ['PATH'].split(pathSep)
+
+    for searchDir in searchDirs:
+        if searchDir == '':
+            continue
+
+        glDll = os.path.join(searchDir, 'opengl32.dll')
+        galliumDll = os.path.join(searchDir, 'libgallium_wgl.dll')
+
+        if os.path.isfile(glDll) and os.path.isfile(galliumDll):
+            return glDll, galliumDll
+
+    return '', ''
+
+def copyMesaSoftwareRasterizer(globs,
+                               targetPlatform,
+                               dataDir,
+                               mainExecutable,
+                               outputQtPluginsDir,
+                               mesaBinDir,
+                               qmakeExecutable,
+                               sysLibDir):
+    if targetPlatform != 'windows':
+        return
+
+    # Only needed when Qt GUI is deployed.
+    platformPlugin = os.path.join(outputQtPluginsDir, 'platforms', 'qwindows.dll')
+
+    if not os.path.exists(platformPlugin):
+        return
+
+    glDll, galliumDll = findMesaSoftwareRasterizer(mesaBinDir,
+                                                   qmakeExecutable,
+                                                   sysLibDir)
+
+    if glDll == '' or galliumDll == '':
+        print('Warning: Mesa not found (opengl32.dll and libgallium_wgl.dll), '
+              'the software OpenGL renderer will not be deployed')
+
+        return
+
+    if not 'dependencies' in globs:
+        globs['dependencies'] = set()
+
+    binDir = os.path.dirname(mainExecutable)
+    files = [(glDll, 'opengl32sw.dll'),
+             (galliumDll, os.path.basename(galliumDll))]
+
+    for src, dstName in files:
+        dst = os.path.join(binDir, dstName)
+        print('    {} -> {}'.format(src, dst))
+        DTUtils.copy(src, dst)
+        globs['dependencies'].add(src)
+
+    # Mesa is distributed under multiple licenses, ship them.
+    licensesDir = os.path.join(os.path.dirname(os.path.dirname(glDll)),
+                               'share',
+                               'licenses',
+                               'mesa')
+
+    if os.path.isdir(licensesDir):
+        for root, _, licenseFiles in os.walk(licensesDir):
+            relpath = os.path.relpath(root, licensesDir)
+
+            for f in licenseFiles:
+                src = os.path.join(root, f)
+                dst = os.path.join(dataDir,
+                                   'share',
+                                   'licenses',
+                                   'mesa',
+                                   relpath,
+                                   f)
+                dst = os.path.normpath(dst)
+                print('    {} -> {}'.format(src, dst))
+                DTUtils.copy(src, dst)
+
 def removeDebugs(dataDir, qmakeExecutable):
     dbgFiles = set()
     libQtInstallDir = \
@@ -1152,6 +1246,9 @@ def preRun(globs, configs, dataDir):
             extraPlugins.add(plugin.strip())
 
     qtExtraPlugins = list(extraPlugins)
+    deploySoftwareRasterizer = configs.get('Qt', 'softwareRasterizer', fallback='true').strip()
+    deploySoftwareRasterizer = DTUtils.toBool(deploySoftwareRasterizer)
+    mesaBinDir = configs.get('Qt', 'mesaBinDir', fallback='').strip()
 
     stripCmd = configs.get('System', 'stripCmd', fallback='strip').strip()
     ndkABIFilters = configs.get('Android', 'ndkABIFilters', fallback=targetArch).strip()
@@ -1209,6 +1306,19 @@ def preRun(globs, configs, dataDir):
     print()
 
     if targetPlatform == 'windows':
+        if deploySoftwareRasterizer:
+            print('Copying software OpenGL renderer')
+            print()
+            copyMesaSoftwareRasterizer(globs,
+                                       targetPlatform,
+                                       dataDir,
+                                       mainExecutable,
+                                       outputQtPluginsDir,
+                                       mesaBinDir,
+                                       qmakeExecutable,
+                                       sysLibDir)
+            print()
+
         print('Removing Qt debug libraries')
         removeDebugs(dataDir, qmakeExecutable)
     elif targetPlatform == 'android':
@@ -1257,6 +1367,9 @@ def preRun(globs, configs, dataDir):
         globs['environment'].add(('QT_OPENGL', 'angle', 'Default values: desktop | angle | software', True))
         globs['environment'].add(('QT_ANGLE_PLATFORM', 'd3d11', 'Default values: d3d11 | d3d9 | warp', True))
         globs['environment'].add(('QT_QUICK_BACKEND', '', 'Default values: software | d3d12 | openvg', True))
+
+        if deploySoftwareRasterizer:
+            globs['environment'].add(('GALLIUM_DRIVER', 'llvmpipe', 'Mesa driver used by opengl32sw.dll. Default values: llvmpipe | softpipe | d3d12 | zink', True))
 
     globs['environment'].add(('QT_DEBUG_PLUGINS', 1, 'Enable plugin debugging', True))
     globs['environment'].add(('QT_LOGGING_RULES', '"*.debug=true"', 'Enable logging', True))

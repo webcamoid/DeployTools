@@ -30,6 +30,9 @@ from . import DTUtils
 def makeself():
     return DTUtils.whereBin('makeself')
 
+def xz():
+    return DTUtils.whereBin('xz')
+
 def makeselfVersion():
     process = subprocess.Popen([makeself(), '--version'], # nosec
                                stdout=subprocess.PIPE)
@@ -49,10 +52,18 @@ def createInstaller(globs,
                     installScriptArgs,
                     uninstallScript,
                     verbose):
+    makeselfBin = makeself()
+
+    if makeselfBin == '':
+        raise RuntimeError('Makeself executable not found in PATH')
+
+    if xz() == '':
+        raise RuntimeError('XZ compressor not found in PATH. Install xz to create Makeself packages.')
+
     with tempfile.TemporaryDirectory() as tmpdir:
         DTUtils.copy(dataDir, tmpdir)
         startupScript = ''
-        params = [makeself(),
+        params = [makeselfBin,
                   '--xz',
                   '--target', targetDir]
 
@@ -66,7 +77,7 @@ def createInstaller(globs,
 
         if licenseFile != '':
             licenseOutFile = os.path.join(tmpdir, os.path.basename(licenseFile))
-            charReplacement = {'"': '\\"',
+            charReplacement = {'"': '\\\"',
                                '`': '\\`'}
 
             with open(licenseFile) as ifile:
@@ -87,19 +98,27 @@ def createInstaller(globs,
         if installScriptArgs != '':
             params += installScriptArgs.split()
 
-        process = None
-
         if verbose:
             process = subprocess.Popen(params) # nosec
+            stdout, stderr = process.communicate()
         else:
             process = subprocess.Popen(params, # nosec
                                        stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE)
+            stdout, stderr = process.communicate()
 
-        process.communicate()
+        if process.returncode != 0:
+            error = stderr or stdout or b''
+            error = error.decode(sys.getdefaultencoding(), errors='replace').strip()
 
-        if not os.path.exists(outPackage):
-            return
+            if error == '':
+                error = 'No error output was provided.'
+
+            raise RuntimeError('Makeself failed with exit code {}: {}'.format(process.returncode,
+                                                                               error))
+
+        if not os.path.isfile(outPackage) or os.path.getsize(outPackage) == 0:
+            raise RuntimeError('Makeself completed successfully but did not create package: {}'.format(outPackage))
 
         mutex.acquire()
 
